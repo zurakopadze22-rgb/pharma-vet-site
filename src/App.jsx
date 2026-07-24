@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Routes, Route, useLocation, useNavigate } from 'react-router-dom';
 import { Analytics } from '@vercel/analytics/react';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 
 // Context Providers
 import { ToastProvider } from './context/ToastContext';
@@ -139,6 +140,7 @@ const AppContent = () => {
       {/* ფუტერი დაიმალება, როცა ვართ შიდა პანელებში */}
       {!isDashboardPage && <Footer t={t.footer} />}
       <Analytics />
+      <SpeedInsights />
     </div>
   );
 };
