@@ -4,7 +4,7 @@ import { db } from '../firebase';
 import {
   collection, doc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, setDoc, getDoc
 } from "firebase/firestore";
-import { getStoredArticles, addOrUpdateArticle, deleteArticle } from '../utils/blogStore';
+import { getStoredArticles, addOrUpdateArticle, deleteArticle, seedInitialBlogsToFirebase } from '../utils/blogStore';
 import { getStoredProducts, addOrUpdateProduct as addOrUpdateCatalogProduct, deleteProduct as deleteCatalogProduct } from '../utils/productStore';
 
 const ADMIN_CODE = import.meta.env.VITE_ADMIN_PIN;
@@ -72,6 +72,8 @@ export default function DistributionDashboard() {
   const [blogs, setBlogs] = useState(() => getStoredArticles());
   const [isBlogFormOpen, setIsBlogFormOpen] = useState(false);
   const [editingBlogId, setEditingBlogId] = useState(null);
+  const [isBlogSaving, setIsBlogSaving] = useState(false);
+  const [isSyncingBlogs, setIsSyncingBlogs] = useState(false);
   const [blogActiveLangTab, setBlogActiveLangTab] = useState('GE'); // 'GE' | 'EN' | 'RU'
   const [blogSearchQuery, setBlogSearchQuery] = useState('');
 
@@ -151,7 +153,7 @@ export default function DistributionDashboard() {
     setIsBlogFormOpen(true);
   };
 
-  const handleSaveBlog = (e) => {
+  const handleSaveBlog = async (e) => {
     e.preventDefault();
     if (!blogTitle.GE.trim()) {
       alert("გთხოვთ მიუთითოთ ქართული სათაური!");
@@ -202,16 +204,42 @@ export default function DistributionDashboard() {
       mediaType: blogMediaType
     };
 
-    const updated = addOrUpdateArticle(articleObj);
-    setBlogs(updated);
-    resetBlogForm();
-    alert(editingBlogId ? "ბლოგის სტატია წარმატებით განახლდა!" : "ახალი ბლოგის სტატია წარმატებით დაემატა!");
+    try {
+      setIsBlogSaving(true);
+      const updated = await addOrUpdateArticle(articleObj);
+      setBlogs(updated);
+      resetBlogForm();
+      alert(editingBlogId ? "ბლოგის სტატია წარმატებით განახლდა Firebase ბაზაში!" : "ახალი ბლოგის სტატია წარმატებით დაემატა Firebase ბაზაში!");
+    } catch (err) {
+      alert("შეცდომა ბლოგის Firebase ბაზაში შენახვისას: " + (err?.message || err));
+    } finally {
+      setIsBlogSaving(false);
+    }
   };
 
-  const handleDeleteBlog = (articleId) => {
-    if (window.confirm("ნამდვილად გსურთ ამ ბლოგის წაშლა?")) {
-      const updated = deleteArticle(articleId);
-      setBlogs(updated);
+  const handleDeleteBlog = async (articleId) => {
+    if (window.confirm("ნამდვილად გსურთ ამ ბლოგის წაშლა Firebase ბაზიდან?")) {
+      try {
+        const updated = await deleteArticle(articleId);
+        setBlogs(updated);
+        alert("ბლოგი წარმატებით წაიშალა Firebase ბაზიდან!");
+      } catch (err) {
+        alert("შეცდომა ბლოგის წაშლისას: " + (err?.message || err));
+      }
+    }
+  };
+
+  const handleSyncInitialBlogs = async () => {
+    if (window.confirm("გსურთ საწყისი სტატიების Firebase Firestore ბაზაში ატვირთვა? არსებული/შეცვლილი ბლოგები არ წაიშლება.")) {
+      try {
+        setIsSyncingBlogs(true);
+        const result = await seedInitialBlogsToFirebase();
+        alert(`სინქრონიზაცია დასრულდა!\n• ახალი ატვირთული: ${result.uploadedCount}\n• უკვე ბაზაში არსებული (გამოტოვებული): ${result.skippedCount}`);
+      } catch (err) {
+        alert("შეცდომა ბაზაში ატვირთვისას: " + (err?.message || err));
+      } finally {
+        setIsSyncingBlogs(false);
+      }
     }
   };
 
@@ -2949,14 +2977,23 @@ export default function DistributionDashboard() {
                 <p className="text-slate-500 text-xs font-bold mt-1">დაამატეთ ან დაარედაქტირეთ ბლოგ-სტატიები 3 ენაზე (GE/EN/RU) და ატვირთეთ სურათი ან ვიდეო</p>
               </div>
 
-              <div className="flex gap-3 w-full md:w-auto">
+              <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
                 <input
                   type="text"
                   placeholder="ძებნა ბლოგებში..."
                   value={blogSearchQuery}
                   onChange={(e) => setBlogSearchQuery(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs font-bold w-full md:w-64 outline-none focus:border-teal-500"
+                  className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs font-bold w-full md:w-56 outline-none focus:border-teal-500"
                 />
+                <button
+                  type="button"
+                  onClick={handleSyncInitialBlogs}
+                  disabled={isSyncingBlogs}
+                  className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-3.5 py-2.5 rounded-xl uppercase tracking-wider transition-all flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                  title="საწყისი სტატიების Firebase ბაზაში ატვირთვა"
+                >
+                  {isSyncingBlogs ? '⏳ იტვირთება...' : '☁️ ბაზაში სინქრონიზაცია'}
+                </button>
                 <button
                   onClick={() => { resetBlogForm(); setIsBlogFormOpen(true); }}
                   className="bg-teal-600 hover:bg-teal-700 text-white font-black text-xs px-5 py-2.5 rounded-xl uppercase tracking-wider transition-all shadow-md flex items-center gap-2 whitespace-nowrap"
@@ -3207,15 +3244,17 @@ export default function DistributionDashboard() {
                       <button
                         type="button"
                         onClick={resetBlogForm}
-                        className="px-6 py-3 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 transition"
+                        disabled={isBlogSaving}
+                        className="px-6 py-3 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 transition disabled:opacity-50"
                       >
                         გაუქმება
                       </button>
                       <button
                         type="submit"
-                        className="px-8 py-3 rounded-xl text-xs font-black bg-teal-600 hover:bg-teal-700 text-white uppercase tracking-wider transition shadow-lg shadow-teal-100"
+                        disabled={isBlogSaving}
+                        className="px-8 py-3 rounded-xl text-xs font-black bg-teal-600 hover:bg-teal-700 text-white uppercase tracking-wider transition shadow-lg shadow-teal-100 disabled:opacity-50 flex items-center gap-2"
                       >
-                        {editingBlogId ? '💾 ცვლილებების შენახვა' : '🚀 ბლოგის გამოქვეყნება'}
+                        {isBlogSaving ? '⏳ ინახება ბაზაში...' : (editingBlogId ? '💾 ცვლილებების შენახვა' : '🚀 ბლოგის გამოქვეყნება')}
                       </button>
                     </div>
                   </form>
