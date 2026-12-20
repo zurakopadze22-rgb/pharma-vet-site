@@ -35,6 +35,7 @@ export default function DistributionDashboard() {
   const [rsPassword, setRsPassword] = useState('');
   const [savedRsUser, setSavedRsUser] = useState('არ არის მითითებული');
   const [isUploadingRS, setIsUploadingRS] = useState(false);
+  const [isUploadingAllRS, setIsUploadingAllRS] = useState(false);
   const [isClosingRS, setIsClosingRS] = useState(false);
   const [isClosingAllRS, setIsClosingAllRS] = useState(false);
   const [isCheckingAuth, setIsCheckingAuth] = useState(false);
@@ -589,16 +590,7 @@ export default function DistributionDashboard() {
       }
     };
 
-    const uploadToRS = async (order) => {
-      if (!rsUsername || !rsPassword) return alert("გთხოვთ, შეავსოთ RS.ge-ს პარამეტრები 'ბაზის მართვის' გვერდზე.");
-      if (order.rsUploaded) return alert("ეს ზედნადები უკვე ატვირთულია RS-ზე!");
-
-      // ვალიდაცია: ვამოწმებთ შევსებულია თუ არა ველები საიტზე
-      if (!rsCarNumber || !rsDriverTin || !rsDriverName) {
-        return alert("გთხოვთ, შეავსოთ სატრანსპორტო მონაცემები (მანქანის ნომერი, მძღოლი) რეესტრის ბლოკში გაგზავნამდე!");
-      }
-
-      // 🔄 ავტომატურად იღებს განახლებულ მონაცემებს პარტნიორების და პროდუქტების ბაზიდან
+    const buildRSWaybillPayload = (order) => {
       const latestPartner = partners.find(
         p => (order.partner && p.name === order.partner) || (order.partnerTin && p.tin === order.partnerTin)
       );
@@ -608,11 +600,10 @@ export default function DistributionDashboard() {
       const effectivePartnerType = latestPartner?.type || order.partnerType || 'საცალო';
 
       if (!buyerTin) {
-        return alert("გთხოვთ, მიუთითოთ მყიდველის საიდენტიფიკაციო კოდი (BUYER_TIN)!");
+        return { error: "არ არის მითითებული მყიდველის საიდენტიფიკაციო კოდი (BUYER_TIN)" };
       }
-
       if (!Array.isArray(order.items) || order.items.length === 0) {
-        return alert("შეკვეთაში პროდუქციის სია ცარიელია — ზედნადები ვერ აიტვირთება!");
+        return { error: "შეკვეთაში პროდუქციის სია ცარიელია" };
       }
 
       const formattedGoods = [];
@@ -636,24 +627,13 @@ export default function DistributionDashboard() {
         const vatType = parseInt(latestProduct?.vatType ?? item?.product?.vatType, 10) || 0;
         const isMed = latestProduct !== undefined ? latestProduct.isMed === true : item?.product?.isMed === true;
 
-        if (!wName) {
-          return alert("ერთ-ერთ პროდუქტს არ აქვს დასახელება (W_NAME)!");
-        }
-        if (!barCode) {
-          return alert(`პროდუქტს "${wName}" არ აქვს შტრიხკოდი (BAR_CODE)!`);
-        }
-        if (!Number.isFinite(quantity) || quantity <= 0) {
-          return alert(`პროდუქტზე "${wName}" რაოდენობა (QUANTITY) არასწორია!`);
-        }
-        if (!Number.isFinite(price) || price <= 0) {
-          return alert(`პროდუქტზე "${wName}" ფასი (PRICE) უნდა იყოს 0-ზე მეტი!`);
-        }
+        if (!wName) return { error: "ერთ-ერთ პროდუქტს არ აქვს დასახელება" };
+        if (!barCode) return { error: `პროდუქტს "${wName}" არ აქვს შტრიხკოდი` };
+        if (!Number.isFinite(quantity) || quantity <= 0) return { error: `პროდუქტზე "${wName}" რაოდენობა არასწორია` };
+        if (!Number.isFinite(price) || price <= 0) return { error: `პროდუქტზე "${wName}" ფასი უნდა იყოს 0-ზე მეტი` };
 
-        if (isMed) {
-          medNamesList.push(wName);
-        } else {
-          nonMedNamesList.push(wName);
-        }
+        if (isMed) medNamesList.push(wName);
+        else nonMedNamesList.push(wName);
 
         const good = {
           W_NAME: wName,
@@ -670,12 +650,40 @@ export default function DistributionDashboard() {
         formattedGoods.push(good);
       }
 
-      // 🌟 ამოწმებს, თუ კალათაში ერთი პროდუქტი მაინც არის მედიკამენტი
-      const hasMed = medNamesList.length > 0;
-      const hasNonMed = nonMedNamesList.length > 0;
-      if (hasMed && hasNonMed) {
+      return {
+        medNamesList,
+        nonMedNamesList,
+        waybillData: {
+          BUYER_TIN: buyerTin,
+          BUYER_NAME: buyerName,
+          START_ADDRESS: "თბილისი",
+          END_ADDRESS: endAddress,
+          CAR_NUMBER: rsCarNumber.trim().toUpperCase(),
+          DRIVER_TIN: rsDriverTin.trim(),
+          DRIVER_NAME: rsDriverName.trim(),
+          IS_MED: medNamesList.length > 0 ? 1 : 0,
+          GOODS: formattedGoods
+        }
+      };
+    };
+
+    const uploadToRS = async (order) => {
+      if (!rsUsername || !rsPassword) return alert("გთხოვთ, შეავსოთ RS.ge-ს პარამეტრები 'ბაზის მართვის' გვერდზე.");
+      if (order.rsUploaded) return alert("ეს ზედნადები უკვე ატვირთულია RS-ზე!");
+
+      // ვალიდაცია: ვამოწმებთ შევსებულია თუ არა ველები საიტზე
+      if (!rsCarNumber || !rsDriverTin || !rsDriverName) {
+        return alert("გთხოვთ, შეავსოთ სატრანსპორტო მონაცემები (მანქანის ნომერი, მძღოლი) რეესტრის ბლოკში გაგზავნამდე!");
+      }
+
+      const built = buildRSWaybillPayload(order);
+      if (built.error) {
+        return alert(`❌ ${built.error}!`);
+      }
+
+      if (built.medNamesList.length > 0 && built.nonMedNamesList.length > 0) {
         const proceed = window.confirm(
-          `⚠️ ყურადღება: შეკვეთაში შერეულია მედიკამენტი და არამედიკამენტი პროდუქტები.\n\n💊 მედიკამენტად მონიშნული: ${medNamesList.join(', ')}\n📦 არამედიკამენტი: ${nonMedNamesList.join(', ')}\n\nRS.ge-მ შესაძლოა უარყოს ატვირთვა. მაინც გავაგრძელოთ?`
+          `⚠️ ყურადღება: შეკვეთაში შერეულია მედიკამენტი და არამედიკამენტი პროდუქტები.\n\n💊 მედიკამენტად მონიშნული: ${built.medNamesList.join(', ')}\n📦 არამედიკამენტი: ${built.nonMedNamesList.join(', ')}\n\nRS.ge-მ შესაძლოა უარყოს ატვირთვა. მაინც გავაგრძელოთ?`
         );
         if (!proceed) return;
       }
@@ -683,7 +691,6 @@ export default function DistributionDashboard() {
       setIsUploadingRS(true);
       try {
         const SERVER_URL = 'https://api.pharmavet.ge/api/upload-waybill';
-        const isMedicineOrder = hasMed;
 
         const response = await fetch(SERVER_URL, {
           method: 'POST',
@@ -691,17 +698,7 @@ export default function DistributionDashboard() {
           body: JSON.stringify({
             su: rsUsername,
             sp: rsPassword,
-            waybillData: {
-              BUYER_TIN: buyerTin,
-              BUYER_NAME: buyerName,
-              START_ADDRESS: "თბილისი",
-              END_ADDRESS: endAddress,
-              CAR_NUMBER: rsCarNumber.trim().toUpperCase(),
-              DRIVER_TIN: rsDriverTin.trim(),
-              DRIVER_NAME: rsDriverName.trim(),
-              IS_MED: isMedicineOrder ? 1 : 0, // 👈 გადაეცემა ბექენდს
-              GOODS: formattedGoods
-            }
+            waybillData: built.waybillData
           })
         });
 
@@ -765,6 +762,70 @@ export default function DistributionDashboard() {
       finally { setIsClosingRS(false); }
     };
 
+    // 🚀 0. მასიური ატვირთვის ფუნქცია (ყველა აუტვირთავი ზედნადების ერთად ატვირთვა RS-ზე)
+    const handleUploadAllRSWaybills = async () => {
+      if (!rsUsername || !rsPassword) return alert("გთხოვთ შეავსოთ RS.ge იუზერი/პაროლი ბაზის მართვის ტაბში.");
+      if (!rsCarNumber || !rsDriverTin || !rsDriverName) {
+        return alert("გთხოვთ, შეავსოთ სატრანსპორტო მონაცემები (მანქანის ნომერი, მძღოლი) რეესტრის ბლოკში გაგზავნამდე!");
+      }
+
+      const waybillsToUpload = history.filter(o => !o.rsUploaded);
+      if (waybillsToUpload.length === 0) {
+        return alert("ამ კვირაში ყველა ზედნადები უკვე ატვირთულია RS-ზე.");
+      }
+
+      if (!window.confirm(`ნამდვილად გსურთ RS.ge-ზე ერთიანად ატვირთოთ ${waybillsToUpload.length} ზედნადები?`)) return;
+
+      setIsUploadingAllRS(true);
+      let successCount = 0;
+      const failedList = [];
+
+      try {
+        const SERVER_URL = 'https://api.pharmavet.ge/api/upload-waybill';
+
+        for (const order of waybillsToUpload) {
+          const built = buildRSWaybillPayload(order);
+          if (built.error) {
+            failedList.push(`${order.partner}: ${built.error}`);
+            continue;
+          }
+
+          try {
+            const response = await fetch(SERVER_URL, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                su: rsUsername,
+                sp: rsPassword,
+                waybillData: built.waybillData
+              })
+            });
+            const result = await response.json();
+
+            if (result.success && parseInt(result.status, 10) >= 0) {
+              await updateDoc(doc(db, "dist_orders", order.id), {
+                rsUploaded: true,
+                rsWaybillId: String(result.id)
+              });
+              successCount++;
+            } else {
+              const reason = result.success ? `კოდი ${result.status}` : (result.error || 'სერვერის შეცდომა');
+              failedList.push(`${order.partner}: ${reason}`);
+            }
+          } catch (err) {
+            failedList.push(`${order.partner}: ${err.message}`);
+          }
+        }
+
+        const failSummary = failedList.length > 0 ? `\n\nვერ აიტვირთა:\n• ${failedList.join('\n• ')}` : '';
+        alert(`✅ მასიური ატვირთვა დასრულდა!\nწარმატებით აიტვირთა: ${successCount}\nვერ აიტვირთა: ${failedList.length}${failSummary}`);
+      } catch (error) {
+        alert(`❌ მოულოდნელი შეცდომა: ${error.message}`);
+      } finally {
+        setIsUploadingAllRS(false);
+      }
+    };
+
     // 🚀 2. მასიური დასრულების ფუნქცია (ყველა ზედნადების ერთად)
     const handleCloseAllRSWaybills = async () => {
       if (!rsUsername || !rsPassword) return alert("გთხოვთ შეავსოთ RS.ge იუზერი/პაროლი ბაზის მართვის ტაბში.");
@@ -814,6 +875,152 @@ export default function DistributionDashboard() {
 
 
     // ================= 🖨️ პრინტი & ექსპორტი =================
+    const handlePrintAllOrders = () => {
+      if (!history || history.length === 0) {
+        return alert("ამ კვირაში დასაბეჭდი ზედნადები არ არის.");
+      }
+
+      const today = new Date();
+      const printDate = `${today.getDate().toString().padStart(2, '0')}.${(today.getMonth() + 1).toString().padStart(2, '0')}.${today.getFullYear()}`;
+      const logoUrl = `${window.location.origin}/logo.webp`;
+
+      const pagesHtml = history.map((order, pageIndex) => {
+        const latestPartner = partners.find(
+          p => (order.partner && p.name === order.partner) || (order.partnerTin && p.tin === order.partnerTin)
+        );
+        const partnerTin = latestPartner?.tin || order.partnerTin || 'N/A';
+        const partnerAddress = latestPartner?.address || order.partnerAddress || 'N/A';
+        const isLast = pageIndex === history.length - 1;
+
+        return `
+          <div class="invoice-page${isLast ? ' last-page' : ''}">
+            <div class="header">
+              <div class="title-block">
+                <h1>სასაქონლო ზედნადები / ინვოისი</h1>
+                <div class="doc-num">სისტემური №: ${order.id ? order.id.substring(0, 8).toUpperCase() : 'N/A'} | თარიღი: ${printDate}</div>
+              </div>
+              <div class="logo-block">
+                <img src="${logoUrl}" alt="PharmaVet Logo" class="logo-img" />
+              </div>
+            </div>
+
+            <div class="requisites">
+              <div class="req-box">
+                <h3>გამგზავნი</h3>
+                <p><strong>დასახელება:</strong> შპს ფარმა ვეტ ჯორჯია</p>
+                <p><strong>საიდენტ. კოდი:</strong> 430048110</p>
+                <p><strong>მისამართი:</strong> თბილისი, საქართველო</p>
+              </div>
+              <div class="req-box">
+                <h3>მიმღები</h3>
+                <p><strong>დასახელება:</strong> ${order.partner}</p>
+                <p><strong>საიდენტ. კოდი:</strong> ${partnerTin}</p>
+                <p><strong>მისამართი:</strong> ${partnerAddress}</p>
+              </div>
+            </div>
+
+            <table>
+              <thead>
+                <tr>
+                  <th class="w-10 text-center">№</th>
+                  <th>პროდუქტის დასახელება</th>
+                  <th class="text-center">განზომილება</th>
+                  <th class="text-center">რაოდენობა</th>
+                  <th class="text-right">ფასი</th>
+                  <th class="text-right">თანხა</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${(order.items || []).map((i, idx) => `
+                  <tr>
+                    <td class="text-center text-gray-500">${idx + 1}</td>
+                    <td class="font-bold">${i.product.name}</td>
+                    <td class="text-center">${i.product.volume || 'ცალი'}</td>
+                    <td class="text-center font-mono">${i.quantity}ც</td>
+                    <td class="text-right font-mono">${Number(i.product.price || 0).toFixed(2)} ₾</td>
+                    <td class="text-right font-mono font-bold">${(Number(i.product.price || 0) * i.quantity).toFixed(2)} ₾</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+
+            <div class="total-block">
+              <table class="total-table">
+                <tr class="total-row">
+                  <td>სულ გადასახდელი:</td>
+                  <td class="text-right font-mono">${Number(order.totalPrice || 0).toFixed(2)} ₾</td>
+                </tr>
+              </table>
+            </div>
+
+            <div class="signatures">
+              <div class="sig-box">
+                <div class="sig-line"></div>
+                <p><strong>ჩააბარა (გამგზავნი):</strong></p>
+                <p>თარიღი: _______________</p>
+              </div>
+              <div class="sig-box">
+                <div class="sig-line"></div>
+                <p><strong>მიიღო (მიმღები):</strong></p>
+                <p>თარიღი: _______________</p>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      const printWindow = window.open('', '_blank');
+      printWindow.document.write(`
+        <html>
+          <head>
+            <title>ყველა ზედნადები (${history.length})</title>
+            <style>
+              html, body { margin: 0; padding: 0; font-family: 'Helvetica', 'Arial', sans-serif; color: #0f172a; font-size: 11px; }
+              .invoice-page { padding: 15px; box-sizing: border-box; page-break-after: always; }
+              .invoice-page.last-page { page-break-after: auto; }
+              .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #cbd5e1; padding-bottom: 10px; margin-bottom: 15px; }
+              .title-block h1 { font-size: 18px; font-weight: 800; margin: 0; color: #1e293b; }
+              .title-block .doc-num { font-size: 10px; color: #64748b; margin-top: 3px; font-weight: bold; }
+              .logo-block { text-align: right; }
+              .logo-img { height: 45px; object-fit: contain; }
+              .requisites { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 15px; }
+              .req-box { background: #f8fafc; padding: 10px; border-radius: 6px; border: 1px solid #e2e8f0; }
+              .req-box h3 { margin: 0 0 4px 0; font-size: 11px; color: #334155; border-bottom: 1px solid #e2e8f0; padding-bottom: 2px; text-transform: uppercase; }
+              .req-box p { margin: 2px 0; color: #475569; }
+              table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 11px; }
+              th { background-color: #f1f5f9; color: #334155; font-weight: 700; padding: 6px 8px; border: 1px solid #cbd5e1; text-transform: uppercase; font-size: 10px; }
+              td { padding: 6px 8px; border: 1px solid #e2e8f0; color: #334155; }
+              .text-center { text-align: center; }
+              .text-right { text-align: right; }
+              .w-10 { width: 30px; }
+              .total-block { display: flex; justify-content: flex-end; margin-top: 10px; page-break-inside: avoid; }
+              .total-table { width: 200px; font-size: 12px; }
+              .total-table td { padding: 4px; border: none; }
+              .total-row { font-size: 14px; font-weight: 900; color: #1e293b; border-top: 2px solid #cbd5e1 !important; }
+              .signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 30px; page-break-inside: avoid; }
+              .sig-line { border-bottom: 1px solid #94a3b8; height: 30px; margin-bottom: 4px; }
+              .sig-box p { margin: 1px 0; color: #64748b; }
+              @media print {
+                .invoice-page { padding: 10px; }
+                .req-box { background: transparent; }
+                @page { size: A4; margin: 0.5cm; }
+              }
+            </style>
+          </head>
+          <body>
+            ${pagesHtml}
+            <script>
+              window.onload = function() {
+                window.print();
+                window.close();
+              };
+            </script>
+          </body>
+        </html>
+      `);
+      printWindow.document.close();
+    };
+
     const handlePrintOrder = (order) => {
       const today = new Date();
       const printDate = `${today.getDate().toString().padStart(2, '0')}.${(today.getMonth() + 1).toString().padStart(2, '0')}.${today.getFullYear()}`;
@@ -1804,18 +2011,41 @@ export default function DistributionDashboard() {
         {activeTab === 'history' && (
           <div className="space-y-8 animate-fadeIn">
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
-              <div className="bg-gradient-to-br from-purple-600 to-indigo-700 text-white p-6 rounded-2xl shadow-md">
-                <h3 className="text-base font-bold mb-1">📅 კვირის ციკლის დახურვა</h3>
-                <p className="text-purple-100 text-xs mb-4">დოკუმენტების მუდმივ არქივში გადატანა</p>
-                <button type="button" onClick={handleCloseCurrentWeek} className="w-full bg-white text-purple-700 p-3 rounded-xl font-extrabold hover:bg-purple-50 transition text-xs shadow-sm mb-3">🔒 არქივში გადატანა</button>
-                <button
-                  type="button"
-                  onClick={handleCloseAllRSWaybills}
-                  disabled={isClosingAllRS}
-                  className={`w-full p-3 rounded-xl font-extrabold transition text-xs shadow-sm flex items-center justify-center gap-2 border border-white/20 ${isClosingAllRS ? 'bg-indigo-400 text-white cursor-not-allowed' : 'bg-emerald-500 hover:bg-emerald-600 text-white'}`}
-                >
-                  {isClosingAllRS ? '⏳ მიმდინარეობს დახურვა...' : '✅ ყველა ზედნადების RS-ზე დასრულება'}
-                </button>
+              <div className="bg-white text-slate-800 p-6 rounded-2xl shadow-sm border border-slate-200">
+                <h3 className="text-base font-bold text-slate-900 mb-1">📅 კვირის ციკლის დახურვა</h3>
+                <p className="text-slate-500 text-xs mb-4">ზედნადებების მასიური მართვა და არქივაცია</p>
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={handleUploadAllRSWaybills}
+                    disabled={isUploadingAllRS}
+                    className={`w-full p-2.5 rounded-xl font-bold transition text-xs flex items-center justify-center gap-2 border ${isUploadingAllRS ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed' : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'}`}
+                  >
+                    {isUploadingAllRS ? '⏳ მიმდინარეობს ატვირთვა...' : `🚀 ყველას RS-ზე ატვირთვა (${history.filter(o => !o.rsUploaded).length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCloseAllRSWaybills}
+                    disabled={isClosingAllRS}
+                    className={`w-full p-2.5 rounded-xl font-bold transition text-xs flex items-center justify-center gap-2 border ${isClosingAllRS ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed' : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'}`}
+                  >
+                    {isClosingAllRS ? '⏳ მიმდინარეობს დახურვა...' : `✅ ყველას RS-ზე დასრულება (${history.filter(o => o.rsUploaded && o.rsWaybillId && !o.rsClosed).length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrintAllOrders}
+                    className="w-full p-2.5 rounded-xl font-bold transition text-xs flex items-center justify-center gap-2 bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100"
+                  >
+                    🖨️ ყველას ერთად ამობეჭდვა ({history.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCloseCurrentWeek}
+                    className="w-full p-2.5 rounded-xl font-bold transition text-xs flex items-center justify-center gap-2 bg-slate-900 text-white hover:bg-slate-800"
+                  >
+                    🔒 არქივში გადატანა
+                  </button>
+                </div>
               </div>
 
               {/* 📊 მიმდინარე კვირის ჯამური მოთხოვნა და თანხა */}
