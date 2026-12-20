@@ -598,7 +598,15 @@ export default function DistributionDashboard() {
         return alert("გთხოვთ, შეავსოთ სატრანსპორტო მონაცემები (მანქანის ნომერი, მძღოლი) რეესტრის ბლოკში გაგზავნამდე!");
       }
 
-      const buyerTin = String(order.partnerTin || '').trim();
+      // 🔄 ავტომატურად იღებს განახლებულ მონაცემებს პარტნიორების და პროდუქტების ბაზიდან
+      const latestPartner = partners.find(
+        p => (order.partner && p.name === order.partner) || (order.partnerTin && p.tin === order.partnerTin)
+      );
+      const buyerTin = String(latestPartner?.tin || order.partnerTin || '').trim();
+      const buyerName = String(latestPartner?.name || order.partner || '').trim();
+      const endAddress = String(latestPartner?.address || order.partnerAddress || "თბილისი").trim();
+      const effectivePartnerType = latestPartner?.type || order.partnerType || 'საცალო';
+
       if (!buyerTin) {
         return alert("გთხოვთ, მიუთითოთ მყიდველის საიდენტიფიკაციო კოდი (BUYER_TIN)!");
       }
@@ -608,13 +616,25 @@ export default function DistributionDashboard() {
       }
 
       const formattedGoods = [];
+      const medNamesList = [];
+      const nonMedNamesList = [];
+
       for (const item of order.items) {
-        const wName = String(item?.product?.name || '').trim();
-        const barCode = String(item?.product?.barcode || '').trim();
-        const unitId = parseInt(item?.product?.unitId, 10) || 1;
+        const latestProduct = products.find(
+          p => (item?.product?.id && p.id === item.product.id) || (item?.product?.name && p.name === item.product.name)
+        );
+        const wName = String(latestProduct?.name ?? item?.product?.name ?? '').trim();
+        const barCode = String(latestProduct?.barcode ?? item?.product?.barcode ?? '').trim();
+        const unitId = parseInt(latestProduct?.unitId ?? item?.product?.unitId, 10) || 1;
         const quantity = parseFloat(String(item?.quantity ?? '').replace(',', '.'));
-        const price = parseFloat(String(item?.product?.price ?? '').replace(',', '.'));
-        const vatType = parseInt(item?.product?.vatType, 10) || 0;
+        const orderPrice = parseFloat(String(item?.product?.price ?? '').replace(',', '.'));
+        const fallbackPriceRaw = effectivePartnerType === 'საბითუმო'
+          ? (latestProduct?.wholesalePrice ?? latestProduct?.price)
+          : (latestProduct?.retailPrice ?? latestProduct?.price);
+        const fallbackPrice = parseFloat(String(fallbackPriceRaw ?? '').replace(',', '.'));
+        const price = Number.isFinite(orderPrice) && orderPrice > 0 ? orderPrice : fallbackPrice;
+        const vatType = parseInt(latestProduct?.vatType ?? item?.product?.vatType, 10) || 0;
+        const isMed = latestProduct !== undefined ? latestProduct.isMed === true : item?.product?.isMed === true;
 
         if (!wName) {
           return alert("ერთ-ერთ პროდუქტს არ აქვს დასახელება (W_NAME)!");
@@ -629,6 +649,12 @@ export default function DistributionDashboard() {
           return alert(`პროდუქტზე "${wName}" ფასი (PRICE) უნდა იყოს 0-ზე მეტი!`);
         }
 
+        if (isMed) {
+          medNamesList.push(wName);
+        } else {
+          nonMedNamesList.push(wName);
+        }
+
         const good = {
           W_NAME: wName,
           BAR_CODE: barCode,
@@ -639,21 +665,17 @@ export default function DistributionDashboard() {
           VAT_TYPE: vatType
         };
         if (unitId === 99) {
-          good.UNIT_TXT = String(item?.product?.unitTxt || item?.product?.unit || 'ცალი').trim();
+          good.UNIT_TXT = String(latestProduct?.unitTxt || latestProduct?.unit || item?.product?.unitTxt || item?.product?.unit || 'ცალი').trim();
         }
         formattedGoods.push(good);
       }
 
       // 🌟 ამოწმებს, თუ კალათაში ერთი პროდუქტი მაინც არის მედიკამენტი
-      const medItems = order.items.filter(item => item.product.isMed === true);
-      const nonMedItems = order.items.filter(item => !item.product.isMed);
-      const hasMed = medItems.length > 0;
-      const hasNonMed = nonMedItems.length > 0;
+      const hasMed = medNamesList.length > 0;
+      const hasNonMed = nonMedNamesList.length > 0;
       if (hasMed && hasNonMed) {
-        const medNames = medItems.map(item => String(item?.product?.name || '').trim()).join(', ');
-        const nonMedNames = nonMedItems.map(item => String(item?.product?.name || '').trim()).join(', ');
         const proceed = window.confirm(
-          `⚠️ ყურადღება: შეკვეთაში შერეულია მედიკამენტი და არამედიკამენტი პროდუქტები.\n\n💊 მედიკამენტად მონიშნული: ${medNames}\n📦 არამედიკამენტი: ${nonMedNames}\n\nRS.ge-მ შესაძლოა უარყოს ატვირთვა. მაინც გავაგრძელოთ?`
+          `⚠️ ყურადღება: შეკვეთაში შერეულია მედიკამენტი და არამედიკამენტი პროდუქტები.\n\n💊 მედიკამენტად მონიშნული: ${medNamesList.join(', ')}\n📦 არამედიკამენტი: ${nonMedNamesList.join(', ')}\n\nRS.ge-მ შესაძლოა უარყოს ატვირთვა. მაინც გავაგრძელოთ?`
         );
         if (!proceed) return;
       }
@@ -671,9 +693,9 @@ export default function DistributionDashboard() {
             sp: rsPassword,
             waybillData: {
               BUYER_TIN: buyerTin,
-              BUYER_NAME: String(order.partner || '').trim(),
+              BUYER_NAME: buyerName,
               START_ADDRESS: "თბილისი",
-              END_ADDRESS: String(order.partnerAddress || "თბილისი").trim(),
+              END_ADDRESS: endAddress,
               CAR_NUMBER: rsCarNumber.trim().toUpperCase(),
               DRIVER_TIN: rsDriverTin.trim(),
               DRIVER_NAME: rsDriverName.trim(),
