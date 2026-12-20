@@ -598,21 +598,66 @@ export default function DistributionDashboard() {
         return alert("გთხოვთ, შეავსოთ სატრანსპორტო მონაცემები (მანქანის ნომერი, მძღოლი) რეესტრის ბლოკში გაგზავნამდე!");
       }
 
+      const buyerTin = String(order.partnerTin || '').trim();
+      if (!buyerTin) {
+        return alert("გთხოვთ, მიუთითოთ მყიდველის საიდენტიფიკაციო კოდი (BUYER_TIN)!");
+      }
+
+      if (!Array.isArray(order.items) || order.items.length === 0) {
+        return alert("შეკვეთაში პროდუქციის სია ცარიელია — ზედნადები ვერ აიტვირთება!");
+      }
+
+      const formattedGoods = [];
+      for (const item of order.items) {
+        const wName = String(item?.product?.name || '').trim();
+        const barCode = String(item?.product?.barcode || '').trim();
+        const unitId = parseInt(item?.product?.unitId, 10) || 1;
+        const quantity = parseFloat(String(item?.quantity ?? '').replace(',', '.'));
+        const price = parseFloat(String(item?.product?.price ?? '').replace(',', '.'));
+        const vatType = parseInt(item?.product?.vatType, 10) || 0;
+
+        if (!wName) {
+          return alert("ერთ-ერთ პროდუქტს არ აქვს დასახელება (W_NAME)!");
+        }
+        if (!barCode) {
+          return alert(`პროდუქტს "${wName}" არ აქვს შტრიხკოდი (BAR_CODE)!`);
+        }
+        if (!Number.isFinite(quantity) || quantity <= 0) {
+          return alert(`პროდუქტზე "${wName}" რაოდენობა (QUANTITY) არასწორია!`);
+        }
+        if (!Number.isFinite(price) || price <= 0) {
+          return alert(`პროდუქტზე "${wName}" ფასი (PRICE) უნდა იყოს 0-ზე მეტი!`);
+        }
+
+        const good = {
+          W_NAME: wName,
+          BAR_CODE: barCode,
+          UNIT_ID: unitId,
+          QUANTITY: quantity,
+          PRICE: Number(price.toFixed(2)),
+          AMOUNT: Number((quantity * Number(price.toFixed(2))).toFixed(2)),
+          VAT_TYPE: vatType
+        };
+        if (unitId === 99) {
+          good.UNIT_TXT = String(item?.product?.unitTxt || item?.product?.unit || 'ცალი').trim();
+        }
+        formattedGoods.push(good);
+      }
+
+      // 🌟 ამოწმებს, თუ კალათაში ერთი პროდუქტი მაინც არის მედიკამენტი
+      const hasMed = order.items.some(item => item.product.isMed === true);
+      const hasNonMed = order.items.some(item => !item.product.isMed);
+      if (hasMed && hasNonMed) {
+        const proceed = window.confirm(
+          "⚠️ ყურადღება: შეკვეთაში შერეულია მედიკამენტი (IS_MED=1) და არამედიკამენტი პროდუქტები. RS.ge-მ შესაძლოა უარყოს ატვირთვა. მაინც გავაგრძელოთ?"
+        );
+        if (!proceed) return;
+      }
+
       setIsUploadingRS(true);
       try {
         const SERVER_URL = 'https://api.pharmavet.ge/api/upload-waybill';
-
-        const formattedGoods = order.items.map(item => ({
-          W_NAME: item.product.name,
-          BAR_CODE: item.product.barcode || "",
-          UNIT_ID: parseInt(item.product.unitId) || 1,
-          QUANTITY: parseInt(item.quantity),
-          PRICE: parseFloat(item.product.price),
-          VAT_TYPE: parseInt(item.product.vatType) || 0
-        }));
-
-        // 🌟 ამოწმებს, თუ კალათაში ერთი პროდუქტი მაინც არის მედიკამენტი
-        const isMedicineOrder = order.items.some(item => item.product.isMed === true);
+        const isMedicineOrder = hasMed;
 
         const response = await fetch(SERVER_URL, {
           method: 'POST',
@@ -621,10 +666,10 @@ export default function DistributionDashboard() {
             su: rsUsername,
             sp: rsPassword,
             waybillData: {
-              BUYER_TIN: order.partnerTin,
-              BUYER_NAME: order.partner,
+              BUYER_TIN: buyerTin,
+              BUYER_NAME: String(order.partner || '').trim(),
               START_ADDRESS: "თბილისი",
-              END_ADDRESS: order.partnerAddress || "თბილისი",
+              END_ADDRESS: String(order.partnerAddress || "თბილისი").trim(),
               CAR_NUMBER: rsCarNumber.trim().toUpperCase(),
               DRIVER_TIN: rsDriverTin.trim(),
               DRIVER_NAME: rsDriverName.trim(),
@@ -641,7 +686,9 @@ export default function DistributionDashboard() {
           const waybillId = result.id;
 
           if (statusCode < 0) {
-            alert(`❌ RS.ge-მ უარყო ზედნადები!\nშეცდომის კოდი: ${statusCode}`);
+            console.error("RS.ge rejection:", result);
+            const extraMsg = result.message || result.error || '';
+            alert(`❌ RS.ge-მ უარყო ზედნადები!\nშეცდომის კოდი: ${statusCode}${extraMsg ? `\nდეტალი: ${extraMsg}` : ''}`);
             return;
           }
 
@@ -902,14 +949,14 @@ export default function DistributionDashboard() {
 
       try {
         await addDoc(collection(db, "dist_products"), {
-          name: newProdName,
-          retailPrice: parseFloat(newProdRetailPrice) || 0,
-          wholesalePrice: parseFloat(newProdWholesalePrice) || 0,
+          name: String(newProdName || '').trim(),
+          retailPrice: parseFloat(String(newProdRetailPrice || '').replace(',', '.')) || 0,
+          wholesalePrice: parseFloat(String(newProdWholesalePrice || '').replace(',', '.')) || 0,
           category: newProdCategory || 'სხვა',
           volume: newProdVolume || 'ცალი',
           stock: parseInt(newProdStock) || 0,
           damaged: 0,
-          barcode: newProdBarcode,
+          barcode: String(newProdBarcode || '').trim(),
           unitId: parseInt(newProdUnit) || 1,
           vatType: parseInt(newProdVat) || 0,
           isMed: newProdIsMed
@@ -952,14 +999,14 @@ export default function DistributionDashboard() {
     const saveProductEdit = async (id) => {
       try {
         await updateDoc(doc(db, "dist_products", id), {
-          name: editProdName,
-          retailPrice: parseFloat(editProdRetailPrice) || 0, // 👈 საცალო
-          wholesalePrice: parseFloat(editProdWholesalePrice) || 0, // 👈 საბითუმო
+          name: String(editProdName || '').trim(),
+          retailPrice: parseFloat(String(editProdRetailPrice || '').replace(',', '.')) || 0, // 👈 საცალო
+          wholesalePrice: parseFloat(String(editProdWholesalePrice || '').replace(',', '.')) || 0, // 👈 საბითუმო
           category: editProdCategory,
           volume: editProdVolume,
           stock: parseInt(editProdStock) || 0,
           damaged: parseInt(editProdDamaged) || 0,
-          barcode: editProdBarcode,
+          barcode: String(editProdBarcode || '').trim(),
           unitId: parseInt(editProdUnit),
           vatType: parseInt(editProdVat),
           isMed: editProdIsMed
