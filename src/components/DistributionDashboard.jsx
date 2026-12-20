@@ -645,11 +645,15 @@ export default function DistributionDashboard() {
       }
 
       // 🌟 ამოწმებს, თუ კალათაში ერთი პროდუქტი მაინც არის მედიკამენტი
-      const hasMed = order.items.some(item => item.product.isMed === true);
-      const hasNonMed = order.items.some(item => !item.product.isMed);
+      const medItems = order.items.filter(item => item.product.isMed === true);
+      const nonMedItems = order.items.filter(item => !item.product.isMed);
+      const hasMed = medItems.length > 0;
+      const hasNonMed = nonMedItems.length > 0;
       if (hasMed && hasNonMed) {
+        const medNames = medItems.map(item => String(item?.product?.name || '').trim()).join(', ');
+        const nonMedNames = nonMedItems.map(item => String(item?.product?.name || '').trim()).join(', ');
         const proceed = window.confirm(
-          "⚠️ ყურადღება: შეკვეთაში შერეულია მედიკამენტი (IS_MED=1) და არამედიკამენტი პროდუქტები. RS.ge-მ შესაძლოა უარყოს ატვირთვა. მაინც გავაგრძელოთ?"
+          `⚠️ ყურადღება: შეკვეთაში შერეულია მედიკამენტი და არამედიკამენტი პროდუქტები.\n\n💊 მედიკამენტად მონიშნული: ${medNames}\n📦 არამედიკამენტი: ${nonMedNames}\n\nRS.ge-მ შესაძლოა უარყოს ატვირთვა. მაინც გავაგრძელოთ?`
         );
         if (!proceed) return;
       }
