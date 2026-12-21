@@ -590,10 +590,21 @@ export default function DistributionDashboard() {
       }
     };
 
+    const findLatestPartner = (order) => {
+      if (order.partnerId) {
+        const byId = partners.find(p => p.id === order.partnerId);
+        if (byId) return byId;
+      }
+      const orderName = String(order.partner || '').trim();
+      if (orderName) {
+        const byName = partners.find(p => String(p.name || '').trim() === orderName);
+        if (byName) return byName;
+      }
+      return null;
+    };
+
     const buildRSWaybillPayload = (order) => {
-      const latestPartner = partners.find(
-        p => (order.partner && p.name === order.partner) || (order.partnerTin && p.tin === order.partnerTin)
-      );
+      const latestPartner = findLatestPartner(order);
       const buyerTin = String(latestPartner?.tin || order.partnerTin || '').trim();
       const buyerName = String(latestPartner?.name || order.partner || '').trim();
       const endAddress = String(latestPartner?.address || order.partnerAddress || "თბილისი").trim();
@@ -885,9 +896,7 @@ export default function DistributionDashboard() {
       const logoUrl = `${window.location.origin}/logo.webp`;
 
       const pagesHtml = history.map((order, pageIndex) => {
-        const latestPartner = partners.find(
-          p => (order.partner && p.name === order.partner) || (order.partnerTin && p.tin === order.partnerTin)
-        );
+        const latestPartner = findLatestPartner(order);
         const partnerTin = latestPartner?.tin || order.partnerTin || 'N/A';
         const partnerAddress = latestPartner?.address || order.partnerAddress || 'N/A';
         const isLast = pageIndex === history.length - 1;
@@ -1350,6 +1359,7 @@ export default function DistributionDashboard() {
 
       try {
         await addDoc(collection(db, "dist_orders"), {
+          partnerId: partnerObj.id,
           partner: partnerObj.name,
           partnerTin: partnerObj.tin,
           partnerAddress: partnerObj.address,
